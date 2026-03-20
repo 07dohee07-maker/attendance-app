@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스마트 출석 관리 시스템</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Firebase SDK (Compat version for easy single-file use) -->
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-firestore-compat.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+        body { font-family: 'Inter', 'Pretendard', sans-serif; }
+        .status-btn.active-attend { background-color: #10b981; color: white; border-color: #10b981; }
+        .status-btn.active-absent { background-color: #ef4444; color: white; border-color: #ef4444; }
+        .status-btn.active-late { background-color: #f59e0b; color: white; border-color: #f59e0b; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+
+    <div class="max-w-4xl mx-auto px-4 py-10">
+        <!-- Header -->
+        <header class="mb-10 text-center">
+            <h1 class="text-3xl font-extrabold text-gray-900 mb-2">출석 체크 시스템</h1>
+            <p class="text-gray-500">실시간으로 학생들의 출결 상태를 기록하고 관리하세요.</p>
+        </header>
+
+        <!-- Input Section -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 mb-8">
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                <div class="md:col-span-1">
+                    <label class="block text-sm font-semibold text-gray-700 mb-2">학생 이름</label>
+                    <input type="text" id="studentName" placeholder="이름 입력" 
+                        class="w-full px-4 py-2.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition">
+                </div>
+                
+                <div class="md:col-span-2">
+                    <label class="block text-sm font-semibold text-gray-700 mb-2">상태 선택</label>
+                    <div class="flex space-x-2">
+                        <button onclick="setStatus('출석')" id="btn-attend" class="status-btn flex-1 py-2.5 rounded-lg border border-gray-200 text-gray-600 font-medium hover:bg-gray-50 transition">출석</button>
+                        <button onclick="setStatus('지각')" id="btn-late" class="status-btn flex-1 py-2.5 rounded-lg border border-gray-200 text-gray-600 font-medium hover:bg-gray-50 transition">지각</button>
+                        <button onclick="setStatus('결석')" id="btn-absent" class="status-btn flex-1 py-2.5 rounded-lg border border-gray-200 text-gray-600 font-medium hover:bg-gray-50 transition">결석</button>
+                    </div>
+                </div>
+
+                <div class="md:col-span-1">
+                    <button onclick="submitAttendance()" 
+                        class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-lg transition transform active:scale-95">
+                        기록하기
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Attendance List Section -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div class="px-6 py-4 border-b border-gray-100 flex justify-between items-center">
+                <h2 class="text-lg font-bold text-gray-800">최근 출석 명단</h2>
+                <span id="recordCount" class="text-xs font-semibold bg-blue-50 text-blue-600 px-3 py-1 rounded-full">0건의 기록</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-gray-50 text-gray-400 text-xs uppercase tracking-wider">
+                            <th class="px-6 py-3 font-semibold">학생 이름</th>
+                            <th class="px-6 py-3 font-semibold">상태</th>
+                            <th class="px-6 py-3 font-semibold">체크 시간</th>
+                            <th class="px-6 py-3 font-semibold text-right">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody id="attendanceList" class="divide-y divide-gray-50">
+                        <!-- 데이터가 여기에 동적으로 삽입됩니다 -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 1. Firebase 설정 (본인의 정보로 교체하세요)
+        const firebaseConfig = {
+            apiKey: "AIzaSy...",
+            authDomain: "your-project.firebaseapp.com",
+            projectId: "your-project-id",
+            storageBucket: "your-project.appspot.com",
+            messagingSenderId: "123456789",
+            appId: "1:123456789:web:abcdef"
+        };
+
+        // Firebase 초기화
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+
+        let selectedStatus = '';
+
+        // 상태 버튼 선택 로직
+        function setStatus(status) {
+            selectedStatus = status;
+            
+            // 버튼 스타일 리셋
+            document.querySelectorAll('.status-btn').forEach(btn => {
+                btn.classList.remove('active-attend', 'active-absent', 'active-late');
+            });
+
+            // 선택된 버튼 활성화
+            if(status === '출석') document.getElementById('btn-attend').classList.add('active-attend');
+            if(status === '결석') document.getElementById('btn-absent').classList.add('active-absent');
+            if(status === '지각') document.getElementById('btn-late').classList.add('active-late');
+        }
+
+        // 데이터 저장 함수
+        async function submitAttendance() {
+            const nameInput = document.getElementById('studentName');
+            const name = nameInput.value.trim();
+
+            if (!name) {
+                alert('학생 이름을 입력해주세요.');
+                return;
+            }
+            if (!selectedStatus) {
+                alert('출결 상태를 선택해주세요.');
+                return;
+            }
+
+            try {
+                await db.collection("attendance").add({
+                    name: name,
+                    status: selectedStatus,
+                    timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                });
+
+                // 초기화
+                nameInput.value = '';
+                setStatus('');
+            } catch (error) {
+                console.error("기록 저장 중 오류 발생: ", error);
+                alert('데이터 저장에 실패했습니다.');
+            }
+        }
+
+        // 데이터 삭제 함수
+        async function deleteRecord(id) {
+            if(confirm('이 기록을 삭제하시겠습니까?')) {
+                await db.collection("attendance").doc(id).delete();
+            }
+        }
+
+        // 실시간 데이터 감시 및 UI 업데이트
+        db.collection("attendance")
+            .orderBy("timestamp", "desc")
+            .onSnapshot((snapshot) => {
+                const listContainer = document.getElementById('attendanceList');
+                const countBadge = document.getElementById('recordCount');
+                listContainer.innerHTML = '';
+                countBadge.innerText = `${snapshot.size}건의 기록`;
+
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const id = doc.id;
+                    const date = data.timestamp ? data.timestamp.toDate().toLocaleString('ko-KR', {
+                        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+                    }) : '기록 중...';
+
+                    let statusClass = '';
+                    if(data.status === '출석') statusClass = 'text-green-600 bg-green-50';
+                    else if(data.status === '결석') statusClass = 'text-red-600 bg-red-50';
+                    else if(data.status === '지각') statusClass = 'text-amber-600 bg-amber-50';
+
+                    const tr = document.createElement('tr');
+                    tr.className = "hover:bg-gray-50 transition";
+                    tr.innerHTML = `
+                        <td class="px-6 py-4 font-semibold text-gray-800">${data.name}</td>
+                        <td class="px-6 py-4">
+                            <span class="px-3 py-1 rounded-full text-xs font-bold ${statusClass}">
+                                ${data.status}
+                            </span>
+                        </td>
+                        <td class="px-6 py-4 text-sm text-gray-500">${date}</td>
+                        <td class="px-6 py-4 text-right">
+                            <button onclick="deleteRecord('${id}')" class="text-gray-400 hover:text-red-500 transition">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v2m3 4s-3 3 0 00" />
+                                </svg>
+                            </button>
+                        </td>
+                    `;
+                    listContainer.appendChild(tr);
+                });
+            });
+    </script>
+</body>
+</html>
